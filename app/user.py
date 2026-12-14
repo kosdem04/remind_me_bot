@@ -1,3 +1,8 @@
+import datetime
+import re
+from collections.abc import Sequence
+from html import escape
+
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery
 from aiogram.filters import CommandStart, Command
@@ -6,11 +11,16 @@ from aiogram.fsm.context import FSMContext
 import app.database.requests as db
 import app.keyboards as kb
 import app.states as st
-import re
-import datetime
-from collections import defaultdict
+from app.database.models import EventORM
 
 user = Router()
+
+EVENT_LIST_HEADER = 'Ваши события:\n\n'
+TELEGRAM_MESSAGE_LIMIT = 4096
+MONTHS_RU = (
+    'ЯНВАРЬ', 'ФЕВРАЛЬ', 'МАРТ', 'АПРЕЛЬ', 'МАЙ', 'ИЮНЬ',
+    'ИЮЛЬ', 'АВГУСТ', 'СЕНТЯБРЬ', 'ОКТЯБРЬ', 'НОЯБРЬ', 'ДЕКАБРЬ',
+)
 
 # user.message.middleware(BaseMiddleware())
 
@@ -27,51 +37,64 @@ async def cmd_start(event: Message | CallbackQuery):
         await event.message.edit_text('Добро пожаловать в бот!', reply_markup=kb.main_kb)
 
 
+def format_event_messages(events: Sequence[EventORM]) -> list[str]:
+    if not events:
+        return [f'{EVENT_LIST_HEADER}У вас нет событий.']
+
+    sorted_events = sorted(
+        events,
+        key=lambda event: (event.date.month, event.date.day, event.date.year),
+    )
+    messages = []
+    message = EVENT_LIST_HEADER
+    message_length = len(message)
+    previous_month = None
+
+    for event in sorted_events:
+        month = event.date.month
+        month_name = MONTHS_RU[month - 1]
+        heading = f'<b>{month_name}</b>\n'
+        heading_length = len(month_name) + 1
+        event_line = f'- {event.name} - {event.date:%d.%m.%Y}'
+
+        if month == previous_month:
+            prefix = '\n'
+            prefix_length = 1
+        else:
+            separator = '\n\n\n' if previous_month is not None else ''
+            prefix = separator + heading
+            prefix_length = len(separator) + heading_length
+
+        # Telegram applies the limit after parsing HTML.
+        if message_length + prefix_length + len(event_line) > TELEGRAM_MESSAGE_LIMIT:
+            messages.append(message)
+            message = EVENT_LIST_HEADER
+            message_length = len(message)
+            prefix = heading
+            prefix_length = heading_length
+
+        message += prefix + escape(event_line, quote=False)
+        message_length += prefix_length + len(event_line)
+        previous_month = month
+
+    messages.append(message)
+    return messages
+
+
 @user.callback_query(F.data == 'events_list')
-async def show_events_list(callback: CallbackQuery):
+async def show_my_events(callback: CallbackQuery):
     await callback.answer('Список событий')
     events = await db.get_user_events(callback.from_user.id)
-    if events:
-        months_ru = {
-            1: "ЯНВАРЬ",
-            2: "ФЕВРАЛЬ",
-            3: "МАРТ",
-            4: "АПРЕЛЬ",
-            5: "МАЙ",
-            6: "ИЮНЬ",
-            7: "ИЮЛЬ",
-            8: "АВГУСТ",
-            9: "СЕНТЯБРЬ",
-            10: "ОКТЯБРЬ",
-            11: "НОЯБРЬ",
-            12: "ДЕКАБРЬ",
-        }
-
-        grouped_events = defaultdict(list)
-        sorted_events = sorted(
-            events,
-            key=lambda event: (event.date.month, event.date.day, event.date.year)
-        )
-
-        for event in sorted_events:
-            grouped_events[event.date.month].append(event)
-
-        month_blocks = []
-        for month in sorted(grouped_events):
-            month_header = f"<b>{months_ru[month]}</b>"
-            month_events = "\n".join(
-                f"- {event.name} - {event.date.strftime('%d.%m.%Y')}"
-                for event in grouped_events[month]
-            )
-            month_blocks.append(f"{month_header}\n{month_events}")
-
-        events_message = "\n\n\n".join(month_blocks)
-    else:
-        events_message = "У вас нет событий."
+    first_message, *continuations = format_event_messages(events)
     await callback.message.edit_text(
-        f'Ваши события:\n\n{events_message}',
-        reply_markup=kb.back_from_events_list_kb
+        first_message,
+        reply_markup=kb.back_from_events_list_kb if not continuations else None,
     )
+    for number, message in enumerate(continuations, start=1):
+        await callback.message.answer(
+            message,
+            reply_markup=kb.back_from_events_list_kb if number == len(continuations) else None,
+        )
 
 
 """
