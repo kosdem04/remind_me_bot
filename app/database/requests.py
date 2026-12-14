@@ -1,3 +1,5 @@
+from zoneinfo import ZoneInfo
+
 from app.database.models import async_session
 from app.database.models import UserORM, EventORM
 from sqlalchemy import select, update, delete, desc
@@ -5,6 +7,9 @@ import datetime
 from sqlalchemy.orm import selectinload, joinedload
 from sqlalchemy import func
 
+
+def today_in_bot_timezone() -> datetime.date:
+    return datetime.datetime.now(ZoneInfo("Europe/Moscow")).date()
 
 
 async def set_user(tg_id):
@@ -31,7 +36,7 @@ async def get_user_events(tg_id):
 
 async def events_with_start_today():
     async with async_session() as session:
-        today_str = datetime.date.today().strftime("%m-%d")
+        today_str = today_in_bot_timezone().strftime("%m-%d")
         query = (
             select(EventORM)
             .options(selectinload(EventORM.user))
@@ -44,7 +49,7 @@ async def events_with_start_today():
 
 async def events_start_date_in_3_days():
     async with async_session() as session:
-        target_date = (datetime.date.today() + datetime.timedelta(days=3)).strftime("%m-%d")
+        target_date = (today_in_bot_timezone() + datetime.timedelta(days=3)).strftime("%m-%d")
         query = (
             select(EventORM)
             .options(selectinload(EventORM.user))
@@ -57,7 +62,7 @@ async def events_start_date_in_3_days():
 
 async def events_start_date_in_7_days():
     async with async_session() as session:
-        target_date = (datetime.date.today() + datetime.timedelta(days=7)).strftime("%m-%d")
+        target_date = (today_in_bot_timezone() + datetime.timedelta(days=7)).strftime("%m-%d")
         query = (
             select(EventORM)
             .options(selectinload(EventORM.user))

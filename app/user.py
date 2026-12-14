@@ -8,6 +8,7 @@ import app.keyboards as kb
 import app.states as st
 import re
 import datetime
+from collections import defaultdict
 
 user = Router()
 
@@ -31,11 +32,46 @@ async def show_events_list(callback: CallbackQuery):
     await callback.answer('Список событий')
     events = await db.get_user_events(callback.from_user.id)
     if events:
-        events_list = [f"{event.name} - {event.date.strftime('%d.%m.%Y')}" for event in events]
-        events_message = '\n'.join(events_list)
+        months_ru = {
+            1: "ЯНВАРЬ",
+            2: "ФЕВРАЛЬ",
+            3: "МАРТ",
+            4: "АПРЕЛЬ",
+            5: "МАЙ",
+            6: "ИЮНЬ",
+            7: "ИЮЛЬ",
+            8: "АВГУСТ",
+            9: "СЕНТЯБРЬ",
+            10: "ОКТЯБРЬ",
+            11: "НОЯБРЬ",
+            12: "ДЕКАБРЬ",
+        }
+
+        grouped_events = defaultdict(list)
+        sorted_events = sorted(
+            events,
+            key=lambda event: (event.date.month, event.date.day, event.date.year)
+        )
+
+        for event in sorted_events:
+            grouped_events[event.date.month].append(event)
+
+        month_blocks = []
+        for month in sorted(grouped_events):
+            month_header = f"<b>{months_ru[month]}</b>"
+            month_events = "\n".join(
+                f"- {event.name} - {event.date.strftime('%d.%m.%Y')}"
+                for event in grouped_events[month]
+            )
+            month_blocks.append(f"{month_header}\n{month_events}")
+
+        events_message = "\n\n\n".join(month_blocks)
     else:
         events_message = "У вас нет событий."
-    await callback.message.edit_text(f'Ваши события:\n\n{events_message}', reply_markup=kb.back_from_events_list_kb)
+    await callback.message.edit_text(
+        f'Ваши события:\n\n{events_message}',
+        reply_markup=kb.back_from_events_list_kb
+    )
 
 
 """
